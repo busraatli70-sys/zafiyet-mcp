@@ -1,0 +1,27 @@
+{
+  "aciklama": "PyPI paket adı -> NVD CPE ön eki (cpe:2.3:a:<üretici>:<ürün>). Yeni paket eklemeden önce nvd.nist.gov/products/cpe/search adresinde ürünü arayıp doğru üretici:ürün çiftini kontrol edin.",
+  "paketler": {
+    "django": "cpe:2.3:a:djangoproject:django",
+    "flask": "cpe:2.3:a:palletsprojects:flask",
+    "jinja2": "cpe:2.3:a:palletsprojects:jinja",
+    "werkzeug": "cpe:2.3:a:palletsprojects:werkzeug",
+    "requests": "cpe:2.3:a:python:requests",
+    "urllib3": "cpe:2.3:a:python:urllib3",
+    "pyyaml": "cpe:2.3:a:pyyaml:pyyaml",
+    "pillow": "cpe:2.3:a:python:pillow",
+    "numpy": "cpe:2.3:a:numpy:numpy",
+    "cryptography": "cpe:2.3:a:cryptography_project:cryptography",
+    "sqlalchemy": "cpe:2.3:a:sqlalchemy:sqlalchemy",
+    "lxml": "cpe:2.3:a:lxml:lxml",
+    "tornado": "cpe:2.3:a:tornadoweb:tornado",
+    "paramiko": "cpe:2.3:a:paramiko:paramiko",
+    "aiohttp": "cpe:2.3:a:aiohttp:aiohttp",
+    "certifi": "cpe:2.3:a:certifi:certifi",
+    "setuptools": "cpe:2.3:a:python:setuptools",
+    "pip": "cpe:2.3:a:pypa:pip",
+    "gunicorn": "cpe:2.3:a:gunicorn:gunicorn",
+    "starlette": "cpe:2.3:a:encode:starlette",
+    "fastapi": "cpe:2.3:a:tiangolo:fastapi",
+    "tensorflow": "cpe:2.3:a:google:tensorflow"
+  }
+}
