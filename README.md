@@ -69,6 +69,35 @@ Claude Desktop'ta yeni bir sohbet açıp sorun:
 
 Aynı CVE aynı alarm için ikinci kez gönderilmez. Telegram yoksa masaüstü bildirimi kullanılır.
 
+## Uzak kullanım: link ile bağlanma ve şifreli giriş
+
+Sunucu internette bir adreste de çalışır. Böylece herkes (ör. ders hocası)
+kendi Claude'una **link ile** ekleyebilir; bağlanırken **şifre** sorulur.
+
+```
+Claude ──(1) /register──────────▶ sunucu   istemci kaydı (Dynamic Client Registration)
+Claude ──(2) /authorize ─▶ /giris ─▶ kullanıcı erişim şifresini girer
+Claude ◀─(3) tek kullanımlık kod ── sunucu
+Claude ──(4) /token (PKCE) ─────▶ sunucu   erişim anahtarı (30 gün) + yenileme anahtarı
+Claude ──(5) /mcp + "Authorization: Bearer ..." ─▶ 8 tool, 3 resource, 2 prompt
+```
+
+- Anahtarsız ya da sahte anahtarlı istek **401** ile reddedilir.
+- Anahtarlar `OAUTH_GIZLI` ile HMAC-SHA256 imzalıdır; sunucu yeniden başlasa da geçerli kalır.
+- Uzak modda `bagimlilik_tara` dosya yolu kabul etmez (sunucunun diski okunmasın diye);
+  requirements.txt içeriği yapıştırılır.
+- Kod: `zafiyet/oauth.py`, testler: `tests/test_oauth.py`
+
+**Render.com'a kurulum (ücretsiz):** render.com'a GitHub ile giriş → New → Blueprint →
+bu depoyu seç → `ERISIM_SIFRESI` değerini gir → Deploy. Adres
+`https://zafiyet-mcp-xxxx.onrender.com` gibi olur.
+
+**Claude'a ekleme:** Ayarlar → Bağlayıcılar (Connectors) → Özel bağlayıcı ekle →
+`https://…onrender.com/mcp` → Bağlan → açılan sayfada şifreyi gir.
+
+**Yerelde deneme:** `set ERISIM_SIFRESI=en-az-8-karakter` ve `python server.py --http`
+(adres: `http://localhost:8000/mcp`).
+
 ## Proje yapısı
 
 ```

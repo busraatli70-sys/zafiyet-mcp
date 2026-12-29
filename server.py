@@ -1,14 +1,22 @@
 """Siber Güvenlik Zafiyet Asistanı — MCP sunucusu.
 
-Claude Desktop bu dosyayı stdio üzerinden başlatır. ÖNEMLİ: stdout MCP
-mesajlarına ayrılmıştır; print() kullanmayın, log'lar stderr'e gider.
+İki çalışma şekli vardır:
+- Yerel (stdio): Claude Desktop bu dosyayı kendisi başlatır. `python server.py`
+- Uzak (HTTP + OAuth): internette bir adreste çalışır, Claude'a "özel bağlayıcı"
+  olarak link ile eklenir ve bağlanırken şifreli giriş ister.
+  `python server.py --http` (veya PORT ortam değişkeni varsa kendiliğinden)
+
+ÖNEMLİ: stdio modunda stdout MCP mesajlarına ayrılmıştır; print() kullanmayın,
+log'lar stderr'e gider.
 """
 from __future__ import annotations
 
 import functools
 import json
 import logging
+import os
 import sys
+import threading
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -41,7 +49,46 @@ TALIMATLAR = """Bu sunucu yalnızca SAVUNMA amaçlıdır.
 - Önceliklendirirken yalnızca CVSS'e değil, aktif istismar (KEV) bilgisine de bak.
 """
 
-mcp = FastMCP("zafiyet", instructions=TALIMATLAR)
+HTTP_MODU = "--http" in sys.argv or bool(os.getenv("PORT"))
+
+
+def _uzak_ayarlar() -> dict:
+    """Uzak mod: HTTP (Streamable HTTP) taşıması + OAuth 2.1 girişi."""
+    from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions
+    from mcp.server.transport_security import TransportSecuritySettings
+    from zafiyet.oauth import SifreliOAuth
+
+    port = int(os.getenv("PORT", "8000"))
+    temel = (os.getenv("PUBLIC_URL") or os.getenv("RENDER_EXTERNAL_URL")
+             or f"http://localhost:{port}").rstrip("/")
+    sifre = os.getenv("ERISIM_SIFRESI", "")
+    if len(sifre) < 8:
+        sys.exit("Uzak mod için ERISIM_SIFRESI ortam değişkeni en az 8 karakter olmalı.")
+    gizli = os.getenv("OAUTH_GIZLI") or ""
+    if not gizli:
+        import secrets
+        gizli = secrets.token_hex(32)
+        log.warning("OAUTH_GIZLI tanımlı değil; sunucu yeniden başlayınca yeniden giriş gerekir.")
+    global saglayici
+    saglayici = SifreliOAuth(temel, sifre, gizli)
+    log.info("Uzak mod: %s/mcp (giriş: %s/giris)", temel, temel)
+    return dict(
+        host="0.0.0.0", port=port,
+        auth_server_provider=saglayici,
+        auth=AuthSettings(
+            issuer_url=temel,
+            resource_server_url=f"{temel}/mcp",
+            client_registration_options=ClientRegistrationOptions(enabled=True),
+            validate_token_resource=False,
+        ),
+        # Barındırma servisi kendi alan adını kullandığı için Host kontrolünü
+        # proxy'ye bırakıyoruz; asıl koruma OAuth anahtarıdır.
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
+
+
+saglayici = None
+mcp = FastMCP("zafiyet", instructions=TALIMATLAR, **(_uzak_ayarlar() if HTTP_MODU else {}))
 PAKET_BASINA_EN_FAZLA = 10   # yanıtı küçük tutmak için paket başına gösterilen açık
 
 # Nesneler ilk kullanımda oluşturulur; böylece sunucu ağ olmadan da açılır.
@@ -186,13 +233,28 @@ def cve_ara(kelime: str = "", ciddiyet: str = "", gun: int = 7, en_fazla: int = 
 
 @mcp.tool()
 @hata_yakala
-def bagimlilik_tara(dosya_yolu: str) -> dict:
+def bagimlilik_tara(dosya_yolu: str = "", icerik: str = "") -> dict:
     """Bir Python projesinin requirements.txt dosyasındaki paket sürümlerini NVD'deki
-    bilinen açıklarla karşılaştırır. dosya_yolu: dosyanın tam yolu.
+    bilinen açıklarla karşılaştırır. icerik: requirements.txt dosyasının metni
+    (kullanıcı yapıştırdıysa ya da dosyayı eklediyse bunu kullan). dosya_yolu: yalnızca
+    yerel (Claude Desktop) kullanımda dosyanın tam yolu.
     Yalnızca eşleştirme tablosundaki paketler ve '==' ile sabitlenmiş sürümler taranabilir;
     diğerleri raporda ayrıca listelenir."""
     _, nvd, kev = servisler()
-    paketler = tarama.requirements_oku(tarama.dosyayi_oku(dosya_yolu))
+    if icerik.strip():
+        if len(icerik) > tarama.EN_BUYUK_DOSYA:
+            return {"hata": "İçerik çok büyük (1 MB üstü)."}
+        metin = icerik
+    elif HTTP_MODU:
+        # Uzak sunucuda dosya yolu, kullanıcının değil SUNUCUNUN diskini gösterir;
+        # sunucudaki dosyaların okunmasını önlemek için yol kabul edilmez.
+        return {"hata": "Uzak sunucu dosya yolu okuyamaz. requirements.txt içeriğini "
+                        "'icerik' parametresiyle gönder (kullanıcıdan dosyayı yapıştırmasını iste)."}
+    elif dosya_yolu:
+        metin = tarama.dosyayi_oku(dosya_yolu)
+    else:
+        return {"hata": "dosya_yolu ya da icerik verilmeli."}
+    paketler = tarama.requirements_oku(metin)
     eslesmeler = tarama.eslesmeleri_yukle()
 
     bulgular, temiz, kapsam_disi, sabitsiz = [], [], [], []
@@ -237,7 +299,7 @@ def bagimlilik_tara(dosya_yolu: str) -> dict:
 
     bulgular.sort(key=lambda b: b["aciklar"][0]["oncelik_puani"], reverse=True)  # aciklar zaten sıralı
     return {
-        "dosya": str(Path(dosya_yolu).expanduser()),
+        "dosya": str(Path(dosya_yolu).expanduser()) if dosya_yolu and not icerik.strip() else "yapıştırılan içerik",
         "ozet": {
             "toplam_paket": len(paketler),
             "acik_bulunan_paket": len(bulgular),
@@ -420,5 +482,36 @@ Türkçe olarak anlat:
 İstismar kodu veya saldırı adımları verme. Veri bulunamazsa bilgi uydurma."""
 
 
+if HTTP_MODU:
+    from starlette.requests import Request
+    from starlette.responses import HTMLResponse, JSONResponse
+    from zafiyet.oauth import bilgi_sayfasi
+
+    @mcp.custom_route("/giris", methods=["GET", "POST"])
+    async def giris(request: Request):
+        return await saglayici.giris_sayfasi(request)
+
+    @mcp.custom_route("/", methods=["GET"])
+    async def ana_sayfa(request: Request):
+        return HTMLResponse(bilgi_sayfasi(f"{saglayici.temel_url}/mcp"))
+
+    @mcp.custom_route("/saglik", methods=["GET"])
+    async def saglik(request: Request):
+        return JSONResponse({"durum": "çalışıyor"})
+
+
+def _izleyiciyi_baslat() -> None:
+    """Uzak modda alarm izleyicisini sunucuyla aynı süreçte arka planda çalıştırır."""
+    if os.getenv("IZLEYICI", "1") == "0":
+        return
+    import watcher
+    threading.Thread(target=watcher.dongu, name="izleyici", daemon=True).start()
+    log.info("Alarm izleyicisi arka planda başlatıldı")
+
+
 if __name__ == "__main__":
-    mcp.run()
+    if HTTP_MODU:
+        _izleyiciyi_baslat()
+        mcp.run(transport="streamable-http")
+    else:
+        mcp.run()

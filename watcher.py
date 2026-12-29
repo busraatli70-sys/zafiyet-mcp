@@ -209,6 +209,15 @@ def main() -> None:
         test_modu(db, nvd, kev, args.test, args.tekrar_gonder)
         return
 
+    dongu(db, nvd, kev, args.bir_kez)
+
+
+def dongu(db: DB | None = None, nvd: NVD | None = None, kev: KEV | None = None,
+          bir_kez: bool = False) -> None:
+    """NVD'yi ve KEV'i belirli aralıklarla kontrol eden ana döngü."""
+    db = db or DB()
+    nvd = nvd or NVD(db)
+    kev = kev or KEV(db)
     son_kev = 0.0
     while True:
         try:
@@ -218,7 +227,7 @@ def main() -> None:
             nvd_turu(db, nvd, kev)
         except Exception:
             log.exception("Tur başarısız; bir sonraki turda tekrar denenecek")
-        if args.bir_kez:
+        if bir_kez:
             return
         time.sleep(NVD_ARALIGI)
 
